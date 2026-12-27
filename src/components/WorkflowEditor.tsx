@@ -147,9 +147,12 @@ export function WorkflowEditor({
             }}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
+            key={mobileCanvas ? "canvas-open" : "canvas"}
             onNodeClick={(_, node) => setSelected(node.id)}
             onNodeDragStop={() => emit(nodes, edges)}
             fitView
+            fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
+            minZoom={0.2}
           >
             <Background />
             <Controls />
@@ -273,6 +276,7 @@ function ConfigFields({
 
 function guessType(node: GraphNode): string {
   const label = node.id;
+  if (node.data.workflowType) return node.data.workflowType;
   if (node.data.config.triggerType) return "trigger";
   if (node.data.config.action) return "action";
   if (node.data.config.operator) return "condition";

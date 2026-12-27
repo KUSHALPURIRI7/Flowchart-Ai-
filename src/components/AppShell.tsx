@@ -340,11 +340,25 @@ function WorkflowDetail({ id, query, onError }: { id: string; query: string; onE
   const [serverGraph, setServerGraph] = useState<string>("");
   const draftKey = `fp_draft_${id}`;
 
+  // Older AI-generated steps kept their instruction under another key.
+  function withInstruction(config: Record<string, unknown>): Record<string, unknown> {
+    if (typeof config.instruction === "string" && config.instruction.trim()) return config;
+    for (const key of ["instructions", "prompt", "task", "system_prompt", "query"]) {
+      const value = config[key];
+      if (typeof value === "string" && value.trim()) return { ...config, instruction: value };
+    }
+    return config;
+  }
+
   function toEditorNodes(graphNodes: any[]): GraphNode[] {
     return graphNodes.map((node: any) => ({
       ...node,
       type: "default",
-      data: { ...node.data, workflowType: node.type },
+      data: {
+        ...node.data,
+        config: node.type === "ai" ? withInstruction(node.data?.config ?? {}) : node.data?.config ?? {},
+        workflowType: node.type,
+      },
     }));
   }
 

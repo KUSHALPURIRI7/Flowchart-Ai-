@@ -5,8 +5,8 @@ export default function LandingPage() {
   return (
     <main className="mx-auto flex min-h-screen max-w-5xl flex-col px-5 py-8">
       <header className="flex items-center justify-between gap-3">
-        <strong className="text-lg">FlowPilot AI</strong>
-        <div className="flex gap-2">
+        <strong className="shrink-0 whitespace-nowrap text-lg">FlowPilot AI</strong>
+        <div className="flex flex-wrap justify-end gap-2">
           <Link className="btn secondary" href="/pricing">Pricing</Link>
           <Link className="btn secondary" href="/login">Sign in</Link>
           <Link className="btn" href="/register">Create account</Link>

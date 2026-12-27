@@ -43,6 +43,11 @@ button, input, select, textarea {
   font: inherit;
 }
 
+/* Textareas are inline by default, which let the next button overlap them on phones. */
+textarea.field {
+  display: block;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

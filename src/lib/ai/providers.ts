@@ -57,7 +57,13 @@ async function readError(response: Response): Promise<string> {
   return text.slice(0, 300);
 }
 
-async function callGemini(messages: ChatMessage[], model: string): Promise<string> {
+export type ChatOptions = {
+  /** Ask Gemini for JSON that follows this responseSchema (structured output). */
+  responseSchema?: Record<string, unknown>;
+  maxOutputTokens?: number;
+};
+
+async function callGemini(messages: ChatMessage[], model: string, options: ChatOptions = {}): Promise<string> {
   const key = process.env.GEMINI_API_KEY!.trim();
   const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
   const contents = messages
@@ -77,7 +83,13 @@ async function callGemini(messages: ChatMessage[], model: string): Promise<strin
       body: JSON.stringify({
         systemInstruction: system ? { parts: [{ text: system }] } : undefined,
         contents,
-        generationConfig: { temperature: 0.2, maxOutputTokens: 2048 },
+        generationConfig: {
+          temperature: 0.2,
+          maxOutputTokens: options.maxOutputTokens ?? 2048,
+          ...(options.responseSchema
+            ? { responseMimeType: "application/json", responseSchema: options.responseSchema }
+            : {}),
+        },
       }),
       signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     },
@@ -132,16 +144,24 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function completeChat(messages: ChatMessage[]): Promise<AiResult> {
+export async function completeChat(messages: ChatMessage[], options: ChatOptions = {}): Promise<AiResult> {
   const attempts: Array<{ provider: string; model: string; run: () => Promise<string> }> = [];
   if (process.env.GEMINI_API_KEY?.trim()) {
     const primary = geminiModel();
-    attempts.push({ provider: "gemini", model: primary, run: () => callGemini(messages, primary) });
+    attempts.push({ provider: "gemini", model: primary, run: () => callGemini(messages, primary, options) });
+    if (options.responseSchema) {
+      // If structured output is rejected, retry the same model without the schema.
+      attempts.push({
+        provider: "gemini",
+        model: primary,
+        run: () => callGemini(messages, primary, { maxOutputTokens: options.maxOutputTokens }),
+      });
+    }
     if (primary !== "gemini-3.5-flash-lite") {
       attempts.push({
         provider: "gemini",
         model: "gemini-3.5-flash-lite",
-        run: () => callGemini(messages, "gemini-3.5-flash-lite"),
+        run: () => callGemini(messages, "gemini-3.5-flash-lite", { maxOutputTokens: options.maxOutputTokens }),
       });
     }
   }

@@ -23,13 +23,70 @@ function valueAt(payload: Record<string, unknown>, field: string): unknown {
   }, payload);
 }
 
+const SYNONYMS: string[][] = [
+  ["urgent", "high", "critical", "severe", "emergency"],
+  ["medium", "normal", "moderate"],
+  ["low", "minor", "non-urgent", "nonurgent"],
+];
+
+function sameValue(actual: unknown, expected: unknown): boolean {
+  const a = String(actual ?? "").trim().toLowerCase();
+  const e = String(expected ?? "").trim().toLowerCase();
+  if (a === e) return true;
+  return SYNONYMS.some((group) => group.includes(a) && group.includes(e));
+}
+
+/** Reads "Field: value" lines or a JSON object from an AI step's answer. */
+function extractFields(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
+      for (const [k, v] of Object.entries(parsed)) {
+        if (v !== null && typeof v !== "object") out[k.trim().toLowerCase().replace(/\s+/g, "_")] = String(v);
+      }
+    } catch {
+      // Not JSON; read labelled lines instead.
+    }
+  }
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\s*(?:[-*]\s*)?\**\s*([A-Za-z][A-Za-z _-]{0,30}?)\s*\**\s*:\s*\**\s*(.+?)\s*\**\s*$/);
+    if (!m) continue;
+    const key = m[1].trim().toLowerCase().replace(/\s+/g, "_");
+    const value = m[2].replace(/[*`]/g, "").trim();
+    if (value && value.length <= 80 && out[key] === undefined) out[key] = value;
+  }
+  return out;
+}
+
+function fieldValue(payload: Record<string, unknown>, field: string): unknown {
+  const direct = valueAt(payload, field);
+  if (direct !== undefined && direct !== null && direct !== "") return direct;
+  const key = field.toLowerCase().replace(/\s+/g, "_");
+  const ai = payload.ai_fields;
+  if (ai && typeof ai === "object") {
+    const fields = ai as Record<string, string>;
+    if (fields[key] !== undefined) return fields[key];
+    // "urgency" and "priority" describe the same thing in triage workflows.
+    if (key === "urgency" && fields.priority !== undefined) return fields.priority;
+    if (key === "priority" && fields.urgency !== undefined) return fields.urgency;
+  }
+  if ((key === "urgency" || key === "priority")) {
+    const other = valueAt(payload, key === "urgency" ? "priority" : "urgency");
+    if (other !== undefined && other !== null && other !== "") return other;
+  }
+  return direct;
+}
+
 function compare(payload: Record<string, unknown>, config: Record<string, unknown>): boolean {
-  const actual = valueAt(payload, String(config.field ?? ""));
+  const actual = fieldValue(payload, String(config.field ?? ""));
   const operator = String(config.operator ?? "equals");
   const expected = config.value;
   if (operator === "exists") return actual !== undefined && actual !== null && actual !== "";
   if (operator === "contains") return String(actual ?? "").includes(String(expected ?? ""));
-  if (operator === "equals") return String(actual ?? "") === String(expected ?? "");
+  if (operator === "equals") return sameValue(actual, expected);
   if (operator === "lte") return Number(actual) <= Number(expected);
   if (operator === "gte") return Number(actual) >= Number(expected);
   return false;
@@ -254,11 +311,24 @@ async function runNode(
     return "ok";
   }
   if (node.type === "ai") {
+    if (!(typeof config.instruction === "string" && config.instruction.trim())) {
+      const alt = ["instructions", "prompt", "task", "system_prompt", "query"]
+        .map((key) => config[key])
+        .find((value) => typeof value === "string" && value.trim());
+      if (typeof alt === "string") config.instruction = alt;
+    }
+    const classifyTask = /classif|categor|triage|prioriti|urgency|route|extract|score/i.test(
+      `${node.data.label} ${String(config.instruction ?? "")}`,
+    );
     const reply = await assistantReply(
-      String(config.instruction ?? "Summarize this payload"),
+      classifyTask
+        ? `${String(config.instruction ?? "Summarize this payload")}\n\nPut each classification result on its own line as "Field: value" (for example "Urgency: urgent" and "Category: billing"), then add a short explanation.`
+        : String(config.instruction ?? "Summarize this payload"),
       JSON.stringify(redact(payload)).slice(0, 2000),
     );
     payload.ai = reply.text;
+    const extracted = extractFields(reply.text);
+    if (Object.keys(extracted).length) payload.ai_fields = extracted;
     await addStep({
       executionId: execution.id,
       workspaceId: execution.workspace_id,
@@ -332,6 +402,7 @@ async function runAction(
     return;
   }
   if (kind === "draft_email") {
+    const draft = await buildEmailDraft(node, payload);
     await addStep({
       executionId: execution.id,
       workspaceId: execution.workspace_id,
@@ -340,8 +411,10 @@ async function runAction(
       output: {
         draft: true,
         sent: false,
-        subject: config.subject ?? "",
-        body: config.body ?? "",
+        ...(draft.to ? { to: draft.to } : {}),
+        subject: draft.subject,
+        body: draft.body,
+        writtenBy: draft.writtenBy,
         note: "Draft only. No email was sent.",
       },
     });
@@ -382,6 +455,144 @@ async function runAction(
     throw new Error(`${provider} is marked connected, but live calls for that connector are not enabled yet.`);
   }
   throw new Error(`Unsupported action ${kind}`);
+}
+
+
+const PLACEHOLDER = /\{\{\s*([\w.]+)\s*\}\}|\{\s*([\w.]+)\s*\}/g;
+
+function lookupField(payload: Record<string, unknown>, path: string): unknown {
+  const direct = valueAt(payload, path);
+  if (direct !== undefined) return direct;
+  const stripped = path.replace(/^(trigger|payload|input|event)\./, "").replace(/^data\./, "");
+  const second = valueAt(payload, stripped);
+  if (second !== undefined) return second;
+  const nested = payload.data;
+  if (nested && typeof nested === "object") return valueAt(nested as Record<string, unknown>, stripped);
+  return undefined;
+}
+
+function fillPlaceholders(text: string, payload: Record<string, unknown>): { text: string; unresolved: boolean } {
+  let unresolved = false;
+  const filled = text.replace(PLACEHOLDER, (match, a: string | undefined, b: string | undefined) => {
+    const value = lookupField(payload, (a ?? b ?? "").trim());
+    if (value === undefined || value === null || typeof value === "object") {
+      unresolved = true;
+      return match;
+    }
+    return String(value);
+  });
+  return { text: filled, unresolved };
+}
+
+function isStub(text: string): boolean {
+  const v = text.trim();
+  if (!v) return true;
+  if (/^(\.{2,}|todo|tbd|n\/a|none|null|body|subject|email body|your message here|\[.*\]|<.*>)$/i.test(v)) return true;
+  // A single identifier such as "thank_you_lead" is a template name, not an email.
+  if (/^[a-z0-9]+([_-][a-z0-9]+)+$/i.test(v)) return true;
+  // Booleans or single short words such as "true" are not an email.
+  if (/^(true|false|yes|no)$/i.test(v)) return true;
+  if (!/\s/.test(v) && v.length < 25 && !v.includes("@") && !/\{\{?/.test(v)) return true;
+  return false;
+}
+
+function plainPayload(payload: Record<string, unknown>): string {
+  return Object.entries(payload)
+    .filter(([key, value]) => key !== "ai" && value !== null && value !== undefined && typeof value !== "object")
+    .map(([key, value]) => `${key}: ${String(value)}`)
+    .join("\n");
+}
+
+function fallbackDraft(node: WorkflowNode, payload: Record<string, unknown>): { subject: string; body: string } {
+  const name = String(lookupField(payload, "name") ?? "").trim();
+  const label = node.data.label.replace(/^(draft|prepare|send|write)\s+/i, "").trim();
+  const subject = label ? label.charAt(0).toUpperCase() + label.slice(1) : "Your request";
+  const details = plainPayload(payload);
+  const lines = [name ? `Hi ${name},` : "Hello,", "", `This is a draft for: ${node.data.label}.`];
+  if (details) lines.push("Details from the trigger:", details);
+  lines.push("", "Thank you.");
+  return { subject, body: lines.join("\n") };
+}
+
+async function buildEmailDraft(
+  node: WorkflowNode,
+  payload: Record<string, unknown>,
+): Promise<{ subject: string; body: string; to?: string; writtenBy: string }> {
+  const config = node.data.config ?? {};
+  const rawSubject = String(config.subject ?? "").trim();
+  const rawBody = String(config.body ?? "").trim();
+  const subjectFill = fillPlaceholders(rawSubject, payload);
+  const bodyFill = fillPlaceholders(rawBody, payload);
+  const toFill = fillPlaceholders(String(config.to ?? "").trim(), payload);
+  let to: string | undefined = toFill.text || undefined;
+  if (toFill.unresolved) {
+    // The placeholder did not match a trigger field; use the email address in the trigger data if there is one.
+    const hint = String(config.to ?? "").toLowerCase();
+    const candidates = /owner|admin|team|manager/.test(hint)
+      ? ["owner_email", "admin_email", "team_email", "email"]
+      : ["email", "client_email", "customer_email", "contact_email", "from_email", "owner_email"];
+    to = candidates.map((k) => lookupField(payload, k)).find((v) => typeof v === "string" && v.includes("@")) as string | undefined;
+  }
+  const subjectOk = !isStub(rawSubject) && !subjectFill.unresolved;
+  const bodyOk = !isStub(rawBody) && !bodyFill.unresolved;
+  const templated = /\{\{?\s*[\w.]+\s*\}?\}/.test(rawSubject + " " + rawBody);
+  if (subjectOk && bodyOk) {
+    return {
+      subject: subjectFill.text,
+      body: bodyFill.text,
+      to,
+      writtenBy: templated ? "template filled from the trigger data" : "step configuration",
+    };
+  }
+
+  const instruction = String(config.instruction ?? config.prompt ?? "").trim();
+  const context = [
+    `Step: ${node.data.label}`,
+    instruction ? `Step instructions: ${instruction}` : "",
+    rawSubject && !isStub(rawSubject) ? `Subject hint: ${subjectFill.text}` : "",
+    rawBody && !isStub(rawBody) ? `Body hint: ${bodyFill.text}` : "",
+    typeof payload.ai === "string" && payload.ai ? `Earlier AI step output: ${payload.ai.slice(0, 1500)}` : "",
+    `Trigger data: ${JSON.stringify(redact(payload)).slice(0, 2500)}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  try {
+    const reply = await assistantReply(
+      "Write the email for this workflow step. Return only JSON: {\"subject\":\"...\",\"body\":\"...\"}. " +
+        "Use the trigger data and step instructions. Keep the body to 2-6 sentences, address the person by name if a name is given, " +
+        "and do not invent facts that are not in the data. Do not include placeholders like {{name}}.",
+      context,
+    );
+    if (!reply.demo) {
+      let subject = "";
+      let body = "";
+      try {
+        const start = reply.text.indexOf("{");
+        const end = reply.text.lastIndexOf("}");
+        const parsed = JSON.parse(reply.text.slice(start, end + 1)) as { subject?: unknown; body?: unknown };
+        subject = String(parsed.subject ?? "").trim();
+        body = String(parsed.body ?? "").trim();
+      } catch {
+        body = reply.text.trim();
+      }
+      subject = fillPlaceholders(subject, payload).text;
+      body = fillPlaceholders(body, payload).text;
+      if (!subject && subjectOk) subject = subjectFill.text;
+      if (!body && bodyOk) body = bodyFill.text;
+      if (subject && body && !isStub(body)) {
+        return { subject, body, to, writtenBy: `${reply.provider} (${reply.model})` };
+      }
+    }
+  } catch {
+    // Fall through to a draft composed from the trigger data.
+  }
+  const fallback = fallbackDraft(node, payload);
+  return {
+    subject: subjectOk ? subjectFill.text : fallback.subject,
+    body: bodyOk ? bodyFill.text : fallback.body,
+    to,
+    writtenBy: "composed from the trigger data (AI unavailable)",
+  };
 }
 
 async function fail(execution: ExecutionRow, message: string): Promise<void> {

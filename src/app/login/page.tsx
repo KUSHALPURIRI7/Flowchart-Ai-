@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { safeNext } from "@/lib/next-path";
 import { SiteFooter } from "@/components/SiteFooter";
 
 export default function LoginPage() {
@@ -38,7 +39,7 @@ export default function LoginPage() {
       setError(data.error || "Could not sign in");
       return;
     }
-    router.push("/app");
+    router.push(safeNext(new URLSearchParams(window.location.search).get("next")));
   }
 
   return (

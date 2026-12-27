@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { safeNext } from "@/lib/next-path";
 import { SiteFooter } from "@/components/SiteFooter";
 
 export default function RegisterPage() {
@@ -40,7 +41,7 @@ export default function RegisterPage() {
       setError(data.error || "Could not create the account");
       return;
     }
-    router.push("/app");
+    router.push(safeNext(new URLSearchParams(window.location.search).get("next")));
   }
 
   return (

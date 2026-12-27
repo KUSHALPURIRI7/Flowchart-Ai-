@@ -568,7 +568,9 @@ function Settings({ query, onError }: { query: string; onError: (value: string) 
   const [theme, setTheme] = useState("system");
   const [message, setMessage] = useState("");
   useEffect(() => {
+    let cancelled = false;
     api<Me>("/api/me").then((data) => {
+      if (cancelled) return;
       const workspaceId = new URLSearchParams(query).get("workspaceId");
       const workspace = data.workspaces.find((item) => item.id === workspaceId) ?? data.workspaces[0];
       setName(workspace?.name ?? "");
@@ -576,6 +578,9 @@ function Settings({ query, onError }: { query: string; onError: (value: string) 
       setCurrency(workspace?.currency ?? "USD");
       setTheme(data.user.theme || "system");
     }).catch((err) => onError(err.message));
+    return () => {
+      cancelled = true;
+    };
   }, [query, onError]);
   return (
     <form className="card flex max-w-lg flex-col gap-3 p-4" onSubmit={async (event) => {

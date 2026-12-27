@@ -790,15 +790,23 @@ async function updateSettings(request: Request, user: SessionUser) {
       currency = coalesce($4, currency), theme = coalesce($5, theme), updated_at = now() where id = $1`,
     [user.id, body.name ?? null, body.timezone ?? null, body.currency ?? null, body.theme ?? null],
   );
-  if (body.workspaceName) {
+  if (body.workspaceName || body.timezone || body.currency) {
     const workspaceId = await workspaceIdFrom(request, user);
     await requireMembership(user, workspaceId, "admin");
-    await sql("update workspaces set name = $2, timezone = coalesce($3, timezone), currency = coalesce($4, currency), updated_at = now() where id = $1", [
-      workspaceId,
-      body.workspaceName.slice(0, 80),
-      body.timezone ?? null,
-      body.currency ?? null,
-    ]);
+    await sql(
+      `update workspaces set
+        name = coalesce($2, name),
+        timezone = coalesce($3, timezone),
+        currency = coalesce($4, currency),
+        updated_at = now()
+       where id = $1`,
+      [
+        workspaceId,
+        body.workspaceName ? body.workspaceName.slice(0, 80) : null,
+        body.timezone ?? null,
+        body.currency ?? null,
+      ],
+    );
   }
   return json({ ok: true });
 }

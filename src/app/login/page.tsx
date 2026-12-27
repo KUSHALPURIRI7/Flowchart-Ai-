@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { SiteFooter } from "@/components/SiteFooter";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -15,13 +16,24 @@ export default function LoginPage() {
     event.preventDefault();
     setLoading(true);
     setError("");
-    const response = await fetch("/api/auth/login", {
+    let response: Response;
+    try {
+      response = await fetch("/api/auth/login", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email, password }),
     });
-    const data = await response.json();
+    } catch {
+      setLoading(false);
+      setError("Could not reach FlowPilot. Check your internet connection and try again.");
+      return;
+    }
+    const data = await response.json().catch(() => ({}));
     setLoading(false);
+    if ([502, 503, 504].includes(response.status)) {
+      setError("The server is waking up or temporarily unavailable. Please wait a few seconds and try again.");
+      return;
+    }
     if (!response.ok) {
       setError(data.error || "Could not sign in");
       return;
@@ -40,6 +52,7 @@ export default function LoginPage() {
         <button className="btn" disabled={loading}>{loading ? "Signing in…" : "Sign in"}</button>
       </form>
       <p className="muted mt-4 text-sm">No account? <Link href="/register">Create one</Link></p>
+      <SiteFooter />
     </main>
   );
 }

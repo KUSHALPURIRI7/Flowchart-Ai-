@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { SiteFooter } from "@/components/SiteFooter";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -17,13 +18,24 @@ export default function RegisterPage() {
     event.preventDefault();
     setLoading(true);
     setError("");
-    const response = await fetch("/api/auth/register", {
+    let response: Response;
+    try {
+      response = await fetch("/api/auth/register", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name, email, password, workspaceName }),
     });
-    const data = await response.json();
+    } catch {
+      setLoading(false);
+      setError("Could not reach FlowPilot. Check your internet connection and try again.");
+      return;
+    }
+    const data = await response.json().catch(() => ({}));
     setLoading(false);
+    if ([502, 503, 504].includes(response.status)) {
+      setError("The server is waking up or temporarily unavailable. Please wait a few seconds and try again.");
+      return;
+    }
     if (!response.ok) {
       setError(data.error || "Could not create the account");
       return;
@@ -44,6 +56,7 @@ export default function RegisterPage() {
         <button className="btn" disabled={loading}>{loading ? "Creating…" : "Create account"}</button>
       </form>
       <p className="muted mt-4 text-sm">Already registered? <Link href="/login">Sign in</Link></p>
+      <SiteFooter />
     </main>
   );
 }

@@ -325,7 +325,7 @@ async function runAction(
       workspaceId: execution.workspace_id,
       node,
       status: ok ? "succeeded" : "failed",
-      output: { status: response.status, body: response.body.slice(0, 500) },
+      output: { status: response.status, attempts: response.attempts, body: response.body.slice(0, 500) },
       error: ok ? undefined : `HTTP ${response.status}`,
     });
     if (!ok) throw new Error(`HTTP request failed with status ${response.status}`);

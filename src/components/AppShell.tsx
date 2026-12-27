@@ -5,8 +5,9 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import type { Edge } from "@xyflow/react";
-import { api, workspaceQuery } from "./api";
+import { api, workspaceQuery, ApiError } from "./api";
 import { WorkflowEditor, type GraphNode } from "./WorkflowEditor";
+import { SiteFooter } from "./SiteFooter";
 
 const NAV = [
   ["Dashboard", "/app"],
@@ -34,21 +35,48 @@ export function AppShell() {
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
+    setLoadError("");
     api<Me>("/api/me")
       .then((data) => {
+        if (cancelled) return;
         setMe(data);
         const saved = localStorage.getItem("fp_workspace");
         const next = data.workspaces.find((item) => item.id === saved)?.id ?? data.workspaces[0]?.id ?? null;
         setWorkspaceId(next);
         applyTheme(data.user.theme);
       })
-      .catch(() => router.push("/login"));
-  }, [router]);
+      .catch((err) => {
+        if (cancelled) return;
+        // Only a real "not signed in" answer goes to the login page.
+        // A waking or unreachable server shows a message instead, so the page is not lost.
+        if (err instanceof ApiError && err.status === 401) {
+          router.push("/login");
+          return;
+        }
+        setLoadError(err instanceof Error ? err.message : "Could not load your workspace.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [router, loadAttempt]);
 
   const workspace = me?.workspaces.find((item) => item.id === workspaceId) ?? null;
   const q = workspaceQuery(workspaceId);
+
+  if (loadError && (!me || !workspaceId)) {
+    return (
+      <main className="mx-auto max-w-md p-6">
+        <h1 className="text-xl font-semibold">FlowPilot is not responding right now</h1>
+        <p className="muted mt-2 text-sm">{loadError}</p>
+        <button className="btn mt-4" type="button" onClick={() => setLoadAttempt((n) => n + 1)}>Try again</button>
+      </main>
+    );
+  }
 
   if (!me || !workspaceId) {
     return <main className="p-6 muted">Loading workspace…</main>;
@@ -112,6 +140,7 @@ export function AppShell() {
         {workspace?.sample_data ? <p className="banner mb-3 text-sm">This workspace contains sample data. Sample rows are labeled and excluded from live success counts.</p> : null}
         {error ? <p className="mb-3 text-sm" style={{ color: "var(--danger)" }}>{error}</p> : null}
         <View pathname={pathname} query={q} onError={setError} />
+        <SiteFooter />
       </div>
       <nav className="fixed inset-x-0 bottom-0 grid grid-cols-4 gap-1 border-t bg-[var(--surface)] p-2 lg:hidden" style={{ borderColor: "var(--line)" }}>
         {NAV.slice(0, 4).map(([label, href]) => (
@@ -306,18 +335,45 @@ function WorkflowDetail({ id, query, onError }: { id: string; query: string; onE
   const [edges, setEdges] = useState<Edge[]>([]);
   const [message, setMessage] = useState("");
   const [secret, setSecret] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const [draftAt, setDraftAt] = useState<string | null>(null);
+  const [serverGraph, setServerGraph] = useState<string>("");
+  const draftKey = `fp_draft_${id}`;
+
+  function toEditorNodes(graphNodes: any[]): GraphNode[] {
+    return graphNodes.map((node: any) => ({
+      ...node,
+      type: "default",
+      data: { ...node.data, workflowType: node.type },
+    }));
+  }
 
   useEffect(() => {
     api<any>(`/api/workflows/${id}?${query}`).then((loaded) => {
       setData(loaded);
-      setNodes(loaded.graph.nodes.map((node: any) => ({
-        ...node,
-        type: "default",
-        data: { ...node.data, workflowType: node.type },
-      })));
+      const server = JSON.stringify({
+        nodes: loaded.graph.nodes.map((n: any) => ({ id: n.id, type: n.type, position: n.position, data: n.data })),
+        edges: loaded.graph.edges,
+      });
+      setServerGraph(server);
+      let draft: any = null;
+      try {
+        draft = JSON.parse(localStorage.getItem(draftKey) ?? "null");
+      } catch {
+        draft = null;
+      }
+      if (draft && Array.isArray(draft.nodes) && Array.isArray(draft.edges) && draft.serverGraph === server) {
+        setNodes(toEditorNodes(draft.nodes));
+        setEdges(draft.edges);
+        setDirty(true);
+        setDraftAt(draft.savedAt ?? "");
+        return;
+      }
+      if (draft) localStorage.removeItem(draftKey);
+      setNodes(toEditorNodes(loaded.graph.nodes));
       setEdges(loaded.graph.edges);
     }).catch((err) => onError(err.message));
-  }, [id, query, onError]);
+  }, [id, query, onError, draftKey]);
 
   const graph = useMemo(() => ({
     nodes: nodes.map((node) => ({
@@ -328,6 +384,28 @@ function WorkflowDetail({ id, query, onError }: { id: string; query: string; onE
     })),
     edges,
   }), [nodes, edges]);
+
+  // Keep a local draft of unsaved edits so a reload, crash, or sleeping server does not lose them.
+  useEffect(() => {
+    if (!dirty || !data) return;
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem(draftKey, JSON.stringify({ nodes: graph.nodes, edges: graph.edges, serverGraph, savedAt: new Date().toISOString() }));
+      } catch {
+        // Storage may be unavailable (private mode); editing still works.
+      }
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [dirty, data, graph, draftKey, serverGraph]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
   if (!data) return <p className="muted">Loading workflow…</p>;
 
@@ -347,12 +425,21 @@ function WorkflowDetail({ id, query, onError }: { id: string; query: string; onE
         onChange={(nextNodes, nextEdges) => {
           setNodes(nextNodes);
           setEdges(nextEdges);
+          setDirty(true);
         }}
       />
       <div className="flex flex-wrap gap-2">
         <button className="btn secondary" type="button" onClick={async () => {
-          await api(`/api/workflows/${id}?${query}`, { method: "PATCH", body: JSON.stringify({ graph, name: data.workflow.name }) });
-          setMessage("Saved. The workflow is a draft until you activate it again.");
+          try {
+            await api(`/api/workflows/${id}?${query}`, { method: "PATCH", body: JSON.stringify({ graph, name: data.workflow.name }) });
+            localStorage.removeItem(draftKey);
+            setDirty(false);
+            setDraftAt(null);
+            setServerGraph(JSON.stringify(graph));
+            setMessage("Saved. The workflow is a draft until you activate it again.");
+          } catch (err) {
+            setMessage(`Not saved: ${err instanceof Error ? err.message : "request failed"} Your changes are kept as a local draft in this browser.`);
+          }
         }}>Save</button>
         <button className="btn secondary" type="button" onClick={async () => {
           const tested = await api<{ executionId: string }>(`/api/workflows/${id}/test?${query}`, { method: "POST", body: JSON.stringify({ payload: { email: "alex@example.com", name: "Alex", priority: "high", score: "2" } }) });
@@ -371,6 +458,17 @@ function WorkflowDetail({ id, query, onError }: { id: string; query: string; onE
           setMessage("Paused");
         }}>Pause</button>
       </div>
+      {dirty ? (
+        <p className="banner text-sm">
+          Unsaved changes. They are kept as a local draft in this browser until you press Save.
+          {draftAt ? " A local draft from an earlier visit was restored." : ""}
+          {" "}
+          <button className="underline" type="button" onClick={() => {
+            localStorage.removeItem(draftKey);
+            window.location.reload();
+          }}>Discard local draft</button>
+        </p>
+      ) : null}
       {message ? <p className="text-sm">{message}</p> : null}
       {secret ? <p className="banner text-sm break-all">{secret}</p> : null}
     </div>
@@ -634,14 +732,13 @@ function Billing({ query, onError }: { query: string; onError: (value: string) =
             <h2 className="font-semibold">{plan.name}</h2>
             <p className="muted text-sm">{plan.description}</p>
             <p className="mt-2 text-sm">
-              Proposed price: {plan.proposed_price_monthly_cents == null ? "—" : `${(plan.proposed_price_monthly_cents / 100).toFixed(2)} ${plan.proposed_currency}`} / month. Not a confirmed price.
-            </p>
+              Price: {plan.proposed_price_monthly_cents == null ? "—" : `$${(plan.proposed_price_monthly_cents / 100).toFixed(0)} USD`} / month.</p>
             <p className="muted text-sm">{plan.max_workflows} workflows · {plan.max_executions_per_month} runs / month · {plan.max_members} members</p>
             {plan.id !== "free" ? (
               <button className="btn mt-3" type="button" disabled={!data.billing.configured} onClick={async () => {
                 const checkout = await api<{ url: string }>(`/api/billing/checkout?${query}`, { method: "POST", body: JSON.stringify({ planId: plan.id }) });
                 window.location.href = checkout.url;
-              }}>{data.billing.configured ? "Continue to checkout" : "Payments not configured yet"}</button>
+              }}>{data.billing.configured ? "Continue to checkout" : "Payments coming soon"}</button>
             ) : null}
           </article>
         ))}

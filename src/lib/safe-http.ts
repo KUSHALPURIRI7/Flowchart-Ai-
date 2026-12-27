@@ -46,27 +46,72 @@ export async function assertPublicHttpUrl(raw: string): Promise<URL> {
   return url;
 }
 
+const REQUEST_TIMEOUT_MS = 10_000;
+const MAX_ATTEMPTS = 3;
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function backoffMs(attempt: number): number {
+  // attempt 1 -> ~0.7 s, attempt 2 -> ~2 s, plus jitter
+  return 700 * 3 ** (attempt - 1) + Math.floor(Math.random() * 250);
+}
+
+/**
+ * Fetches a public URL with a timeout per attempt.
+ * GET and HEAD are retried on network errors, timeouts, 429 and 5xx.
+ * Other methods are retried only when the server clearly did not process the request
+ * (429, 502, 503, 504), so a POST is not repeated after it may already have been applied.
+ */
 export async function safeFetch(
   rawUrl: string,
   init: { method?: string; headers?: Record<string, string>; body?: string },
-): Promise<{ status: number; body: string }> {
+): Promise<{ status: number; body: string; attempts: number }> {
   const url = await assertPublicHttpUrl(rawUrl);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const response = await fetch(url, {
-      method: init.method ?? "GET",
-      headers: init.headers,
-      body: init.body,
-      redirect: "manual",
-      signal: controller.signal,
-    });
-    if (response.status >= 300 && response.status < 400) {
-      throw new Error("Redirects are not followed for outbound requests");
+  const method = (init.method ?? "GET").toUpperCase();
+  const idempotent = method === "GET" || method === "HEAD";
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const response = await fetch(url, {
+        method,
+        headers: init.headers,
+        body: init.body,
+        redirect: "manual",
+        signal: controller.signal,
+      });
+      if (response.status >= 300 && response.status < 400) {
+        throw Object.assign(new Error("Redirects are not followed for outbound requests"), { noRetry: true });
+      }
+      const retryableStatus =
+        response.status === 429 ||
+        response.status === 502 ||
+        response.status === 503 ||
+        response.status === 504 ||
+        (idempotent && response.status >= 500);
+      if (retryableStatus && attempt < MAX_ATTEMPTS) {
+        await response.body?.cancel().catch(() => undefined);
+        await wait(backoffMs(attempt));
+        continue;
+      }
+      const body = (await response.text()).slice(0, 8000);
+      return { status: response.status, body, attempts: attempt };
+    } catch (error) {
+      if (error && typeof error === "object" && "noRetry" in error) throw error;
+      lastError = error;
+      if (!idempotent || attempt === MAX_ATTEMPTS) break;
+      await wait(backoffMs(attempt));
+    } finally {
+      clearTimeout(timer);
     }
-    const body = (await response.text()).slice(0, 8000);
-    return { status: response.status, body };
-  } finally {
-    clearTimeout(timer);
   }
+  const aborted = lastError instanceof Error && (lastError.name === "AbortError" || lastError.name === "TimeoutError");
+  if (aborted) {
+    throw new Error("The request to " + url.hostname + " timed out after " + REQUEST_TIMEOUT_MS / 1000 + " seconds");
+  }
+  const detail = lastError instanceof Error ? lastError.message : "network error";
+  throw new Error("The request to " + url.hostname + " failed: " + detail.slice(0, 160));
 }

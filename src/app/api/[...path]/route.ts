@@ -22,6 +22,7 @@ import { loadWorkflow, saveGraph } from "@/lib/workflows";
 import { validateGraph, consequential, explainGraph } from "@/lib/workflow/validate";
 import type { WorkflowGraph } from "@/lib/workflow/types";
 import { processDueJobs, startExecution, nextCronDate } from "@/lib/workflow/engine";
+import { recoverIfDue } from "@/lib/recovery";
 import { generateWorkflow, assistantReply } from "@/lib/ai/generate";
 import { configuredProviders } from "@/lib/ai/providers";
 import { assertLimit, dayPeriod, listPlans, monthPeriod, recordUsage, usageCount } from "@/lib/plans";
@@ -69,9 +70,10 @@ export async function DELETE(request: Request, ctx: Ctx) {
 
 async function handle(request: Request, ctx: Ctx): Promise<NextResponse> {
   try {
-    await ensureSeed();
     const { path } = await ctx.params;
     const route = path.join("/");
+    if (route === "health") return healthCheck();
+    await ensureSeed();
     const csrf = assertSameOrigin(request);
     const publicWrite = route === "auth/login" || route === "auth/register";
     if (csrf && !publicWrite) return csrf;
@@ -80,16 +82,13 @@ async function handle(request: Request, ctx: Ctx): Promise<NextResponse> {
       if (!limited.ok) return error("Too many requests", 429, { retryAfter: limited.retryAfter });
     }
 
-    if (route === "health") {
-      await sql("select 1 as ok");
-      return json({ ok: true, service: "flowpilot" });
-    }
     if (route === "auth/register" && request.method === "POST") return register(request);
     if (route === "auth/login" && request.method === "POST") return login(request);
     if (route === "auth/logout" && request.method === "POST") return logout(request);
     if (route === "plans" && request.method === "GET") return json({ plans: await listPlans(), billing: billingStatus() });
 
     const user = await requireUser(request);
+    await recoverIfDue();
     await processDueJobs(5);
 
     if (route === "me") return me(user);
@@ -823,7 +822,7 @@ async function billing(request: Request, user: SessionUser) {
       executionsThisMonth: await usageCount(workspaceId, "execution", monthPeriod()),
       aiToday: await usageCount(workspaceId, "ai", dayPeriod()),
     },
-    pricesNote: "Listed prices are proposed and not confirmed. Payment collection stays off until a provider is configured.",
+    pricesNote: "Prices are in USD. Payments are coming soon, so nothing is charged and every workspace stays on Free for now. See the Pricing page.",
   });
 }
 
@@ -911,4 +910,21 @@ async function adminPlans(request: Request, user: SessionUser) {
     [body.id, body.max_workflows ?? null, body.max_executions_per_month ?? null],
   );
   return json({ ok: true });
+}
+
+async function healthCheck(): Promise<NextResponse> {
+  await recoverIfDue();
+  try {
+    await sql("select 1 as ok");
+  } catch (dbError) {
+    console.error("health: database check failed:", dbError instanceof Error ? dbError.message : dbError);
+    return NextResponse.json(
+      { ok: false, service: "flowpilot", database: "unreachable" },
+      { status: 503, headers: { "cache-control": "no-store" } },
+    );
+  }
+  return NextResponse.json(
+    { ok: true, service: "flowpilot", database: "ok", time: new Date().toISOString() },
+    { headers: { "cache-control": "no-store" } },
+  );
 }

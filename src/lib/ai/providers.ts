@@ -7,6 +7,8 @@ export type AiResult = {
   demo: boolean;
 };
 
+const PROVIDER_TIMEOUT_MS = 25_000;
+
 const GEMINI_FREE = new Set([
   "gemini-3.5-flash-lite",
   "gemini-3.8-flash",
@@ -77,6 +79,7 @@ async function callGemini(messages: ChatMessage[], model: string): Promise<strin
         contents,
         generationConfig: { temperature: 0.2, maxOutputTokens: 2048 },
       }),
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     },
   );
   if (!response.ok) {
@@ -111,6 +114,7 @@ async function callOpenAiCompatible(
       temperature: 0.2,
       max_tokens: 2048,
     }),
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
   });
   if (!response.ok) {
     const retryable = response.status === 429 || response.status >= 500 || response.status === 402;
@@ -173,15 +177,20 @@ export async function completeChat(messages: ChatMessage[]): Promise<AiResult> {
 
   const errors: string[] = [];
   for (const attempt of attempts) {
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 3; i++) {
       try {
         const text = await attempt.run();
         return { text, provider: attempt.provider, model: attempt.model, demo: false };
       } catch (error) {
-        const retryable = error instanceof ProviderError ? error.retryable : true;
-        errors.push(error instanceof Error ? error.message : "Provider failed");
+        const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+        const retryable = timedOut || (error instanceof ProviderError ? error.retryable : true);
+        const message = timedOut
+          ? attempt.provider + " did not answer within " + PROVIDER_TIMEOUT_MS / 1000 + " seconds"
+          : error instanceof Error ? error.message : "Provider failed";
+        errors.push(message);
         if (!retryable) break;
-        if (i === 0) await sleep(400);
+        // Exponential backoff with a little jitter: about 0.6 s, then 1.8 s.
+        if (i < 2) await sleep(600 * 3 ** i + Math.floor(Math.random() * 250));
       }
     }
   }

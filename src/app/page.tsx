@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SiteFooter } from "@/components/SiteFooter";
 
 export default function LandingPage() {
   return (
@@ -6,6 +7,7 @@ export default function LandingPage() {
       <header className="flex items-center justify-between gap-3">
         <strong className="text-lg">FlowPilot AI</strong>
         <div className="flex gap-2">
+          <Link className="btn secondary" href="/pricing">Pricing</Link>
           <Link className="btn secondary" href="/login">Sign in</Link>
           <Link className="btn" href="/register">Create account</Link>
         </div>
@@ -40,6 +42,7 @@ export default function LandingPage() {
         Free-tier AI is used only when a provider key is configured. Until then, the builder runs in labeled demo mode.
         Payments stay off until a billing provider is configured.
       </p>
+      <SiteFooter />
     </main>
   );
 }

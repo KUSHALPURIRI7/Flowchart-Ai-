@@ -21,17 +21,19 @@ export async function sql<T = Record<string, unknown>>(
 ): Promise<T[]> {
   await ready();
   if (databaseUrl !== "") {
-    cache.dbPool ??= new pg.Pool({
-      connectionString: databaseUrl,
-      // Free Render Postgres allows few connections; keep the pool small.
-      max: 4,
-      idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 10_000,
-    });
-    cache.dbPool.on("error", (error) => {
-      // An idle connection dropped by the database must not crash the process.
-      console.error("Postgres pool error:", error.message);
-    });
+    if (!cache.dbPool) {
+      cache.dbPool = new pg.Pool({
+        connectionString: databaseUrl,
+        // Free Render Postgres allows few connections; keep the pool small.
+        max: 4,
+        idleTimeoutMillis: 30_000,
+        connectionTimeoutMillis: 10_000,
+      });
+      cache.dbPool.on("error", (error) => {
+        // An idle connection dropped by the database must not crash the process.
+        console.error("Postgres pool error:", error.message);
+      });
+    }
     return (await cache.dbPool.query(text, params)).rows as T[];
   }
   return (await (await localDb()).query<T>(text, params)).rows;

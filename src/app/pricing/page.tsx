@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/LegalPage";
-import { configuredProviders } from "@/lib/ai/providers";
 
 export const metadata: Metadata = {
   title: "Pricing · FlowPilot AI",
@@ -49,10 +48,7 @@ const PLANS = [
   },
 ];
 
-export const dynamic = "force-dynamic";
-
 export default function PricingPage() {
-  const aiLive = configuredProviders().length > 0;
   return (
     <LegalPage title="Pricing">
       <p className="muted">
@@ -96,9 +92,7 @@ export default function PricingPage() {
 
       <p className="muted text-sm">
         Annual billing on every monthly plan: pay for 10 months and get 12 months of access (2 months free).
-        {aiLive
-          ? "AI features use a configured free-tier AI provider."
-          : "AI features run in labeled demo mode until an AI provider key is configured."}
+        AI features use a free-tier AI provider when one is configured, and run in labeled demo mode only when none is.
         Questions: <a className="underline" href="mailto:kushalpuri120@gmail.com">kushalpuri120@gmail.com</a>.
       </p>
     </LegalPage>

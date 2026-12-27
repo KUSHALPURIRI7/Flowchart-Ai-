@@ -1,11 +1,7 @@
 import Link from "next/link";
-import { configuredProviders } from "@/lib/ai/providers";
 import { SiteFooter } from "@/components/SiteFooter";
 
-export const dynamic = "force-dynamic";
-
 export default function LandingPage() {
-  const aiLive = configuredProviders().length > 0;
   return (
     <main className="mx-auto flex min-h-screen max-w-5xl flex-col px-5 py-8">
       <header className="flex items-center justify-between gap-3">
@@ -43,9 +39,7 @@ export default function LandingPage() {
         ))}
       </section>
       <p className="muted mt-10 text-sm">
-        {aiLive
-          ? "AI features use a configured free-tier AI provider."
-          : "No AI provider key is configured, so the builder runs in labeled demo mode."}
+        AI features use a free-tier AI provider when one is configured, and run in labeled demo mode only when none is.
         Payments stay off until a billing provider is configured.
       </p>
       <SiteFooter />

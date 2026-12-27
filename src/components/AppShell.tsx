@@ -740,6 +740,23 @@ function Billing({ query, onError }: { query: string; onError: (value: string) =
       <p className="banner text-sm">{data.billing.message}</p>
       <p className="muted text-sm">{data.pricesNote}</p>
       <p className="text-sm">Current plan: {data.planId}. Executions this month: {data.usage.executionsThisMonth}. AI requests today: {data.usage.aiToday}.</p>
+      {data.subscription?.provider === "upi" && data.subscription?.status === "active" && data.subscription?.current_period_end ? (
+        <p className="text-sm">UPI plan active until {new Date(data.subscription.current_period_end).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" })}. UPI plans do not renew automatically.</p>
+      ) : null}
+      {(data.upiPayments ?? []).some((p: any) => p.status === "pending") ? (
+        <p className="banner text-sm">Payment under review, usually activated within 24 hours.</p>
+      ) : null}
+      <p className="text-sm"><a className="underline" href="/pay/upi?plan=founding&period=once">Founding Member: ₹2,699 one-time with UPI for 1 year of Pro</a> · <a className="underline" href="/pricing">See all prices</a></p>
+      {(data.upiPayments ?? []).length > 0 ? (
+        <section className="card p-4">
+          <h2 className="font-semibold">Your UPI payments</h2>
+          {data.upiPayments.map((p: any) => (
+            <p key={p.id} className="mt-1 text-sm">
+              {p.plan_id} · {p.billing_period} · ₹{Number(p.amount_inr).toLocaleString("en-IN")} · UTR {p.utr} · <strong>{p.status === "pending" ? "under review" : p.status}</strong>
+            </p>
+          ))}
+        </section>
+      ) : null}
       <div className="grid gap-3 md:grid-cols-2">
         {data.plans.map((plan: any) => (
           <article key={plan.id} className="card p-4">
@@ -749,10 +766,17 @@ function Billing({ query, onError }: { query: string; onError: (value: string) =
               Price: {plan.proposed_price_monthly_cents == null ? "—" : `$${(plan.proposed_price_monthly_cents / 100).toFixed(0)} USD`} / month.</p>
             <p className="muted text-sm">{plan.max_workflows} workflows · {plan.max_executions_per_month} runs / month · {plan.max_members} members</p>
             {plan.id !== "free" ? (
-              <button className="btn mt-3" type="button" disabled={!data.billing.configured} onClick={async () => {
-                const checkout = await api<{ url: string }>(`/api/billing/checkout?${query}`, { method: "POST", body: JSON.stringify({ planId: plan.id }) });
-                window.location.href = checkout.url;
-              }}>{data.billing.configured ? "Continue to checkout" : "Payments coming soon"}</button>
+              data.billing.configured ? (
+                <button className="btn mt-3" type="button" onClick={async () => {
+                  const checkout = await api<{ url: string }>(`/api/billing/checkout?${query}`, { method: "POST", body: JSON.stringify({ planId: plan.id }) });
+                  window.location.href = checkout.url;
+                }}>Continue to checkout</button>
+              ) : (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <a className="btn" href={`/pay/upi?plan=${plan.id}&period=monthly`}>Pay with UPI</a>
+                  <button className="btn secondary" type="button" disabled>Card payments coming soon</button>
+                </div>
+              )
             ) : null}
           </article>
         ))}
@@ -773,6 +797,7 @@ function Admin({ onError }: { onError: (value: string) => void }) {
       <h1 className="text-2xl font-semibold">Admin</h1>
       <pre className="card overflow-auto p-4 text-xs">{JSON.stringify(data.stats, null, 2)}</pre>
       <p className="text-sm">AI live: {String(data.ai.live)}. Billing: {data.billing.message}</p>
+      <p className="text-sm"><a className="btn" href="/admin/payments">Review UPI payment requests</a></p>
       <section className="card p-4">
         <h2 className="font-semibold">Recent errors</h2>
         {data.recentErrors.map((row: any) => <div key={row.id} className="text-sm">{row.started_at}: {row.error}</div>)}

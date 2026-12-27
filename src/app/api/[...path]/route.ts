@@ -28,6 +28,13 @@ import { configuredProviders } from "@/lib/ai/providers";
 import { assertLimit, dayPeriod, listPlans, monthPeriod, recordUsage, usageCount } from "@/lib/plans";
 import { CONNECTORS } from "@/lib/integrations";
 import { billingStatus, createCheckout } from "@/lib/billing";
+import {
+  expireUpiPlans,
+  listAllPayments,
+  listUserPayments,
+  reviewPayment,
+  submitPayment,
+} from "@/lib/upi";
 
 type Ctx = { params: Promise<{ path: string[] }> };
 
@@ -72,7 +79,7 @@ async function handle(request: Request, ctx: Ctx): Promise<NextResponse> {
   try {
     const { path } = await ctx.params;
     const route = path.join("/");
-    if (route === "health") return healthCheck();
+    if (route === "health") return await healthCheck();
     await ensureSeed();
     const csrf = assertSameOrigin(request);
     const publicWrite = route === "auth/login" || route === "auth/register";
@@ -82,38 +89,39 @@ async function handle(request: Request, ctx: Ctx): Promise<NextResponse> {
       if (!limited.ok) return error("Too many requests", 429, { retryAfter: limited.retryAfter });
     }
 
-    if (route === "auth/register" && request.method === "POST") return register(request);
-    if (route === "auth/login" && request.method === "POST") return login(request);
-    if (route === "auth/logout" && request.method === "POST") return logout(request);
+    if (route === "auth/register" && request.method === "POST") return await register(request);
+    if (route === "auth/login" && request.method === "POST") return await login(request);
+    if (route === "auth/logout" && request.method === "POST") return await logout(request);
     if (route === "plans" && request.method === "GET") return json({ plans: await listPlans(), billing: billingStatus() });
 
     const user = await requireUser(request);
+    await expireUpiPlans();
     await recoverIfDue();
     await processDueJobs(5);
 
-    if (route === "me") return me(user);
-    if (route === "workspaces" && request.method === "GET") return listWorkspaces(user);
-    if (route === "workspaces" && request.method === "POST") return createWorkspace(request, user);
-    if (route === "dashboard") return dashboard(request, user);
-    if (route === "workflows" && request.method === "GET") return listWorkflows(request, user);
-    if (route === "workflows" && request.method === "POST") return createWorkflow(request, user);
+    if (route === "me") return await me(user);
+    if (route === "workspaces" && request.method === "GET") return await listWorkspaces(user);
+    if (route === "workspaces" && request.method === "POST") return await createWorkspace(request, user);
+    if (route === "dashboard") return await dashboard(request, user);
+    if (route === "workflows" && request.method === "GET") return await listWorkflows(request, user);
+    if (route === "workflows" && request.method === "POST") return await createWorkflow(request, user);
     if (path[0] === "workflows" && path[1] && !path[2] && request.method === "GET") {
-      return getWorkflow(request, user, path[1]);
+      return await getWorkflow(request, user, path[1]);
     }
     if (path[0] === "workflows" && path[1] && !path[2] && request.method === "PATCH") {
-      return updateWorkflow(request, user, path[1]);
+      return await updateWorkflow(request, user, path[1]);
     }
     if (path[0] === "workflows" && path[1] && path[2] === "test" && request.method === "POST") {
-      return testWorkflow(request, user, path[1]);
+      return await testWorkflow(request, user, path[1]);
     }
     if (path[0] === "workflows" && path[1] && path[2] === "activate" && request.method === "POST") {
-      return activateWorkflow(request, user, path[1]);
+      return await activateWorkflow(request, user, path[1]);
     }
     if (path[0] === "workflows" && path[1] && path[2] === "pause" && request.method === "POST") {
-      return setWorkflowStatus(request, user, path[1], "paused");
+      return await setWorkflowStatus(request, user, path[1], "paused");
     }
-    if (route === "ai/generate" && request.method === "POST") return aiGenerate(request, user);
-    if (route === "ai/chat" && request.method === "POST") return aiChat(request, user);
+    if (route === "ai/generate" && request.method === "POST") return await aiGenerate(request, user);
+    if (route === "ai/chat" && request.method === "POST") return await aiChat(request, user);
     if (route === "ai/status") {
       return json({
         live: configuredProviders().length > 0,
@@ -125,32 +133,41 @@ async function handle(request: Request, ctx: Ctx): Promise<NextResponse> {
             : "No AI provider is configured. Demo mode uses fixed rules and is labeled as demo.",
       });
     }
-    if (route === "templates") return templates();
+    if (route === "templates") return await templates();
     if (path[0] === "templates" && path[1] && path[2] === "use" && request.method === "POST") {
-      return applyTemplate(request, user, path[1]);
+      return await applyTemplate(request, user, path[1]);
     }
-    if (route === "integrations" && request.method === "GET") return integrations(request, user);
+    if (route === "integrations" && request.method === "GET") return await integrations(request, user);
     if (path[0] === "integrations" && path[1] && request.method === "POST") {
-      return saveIntegration(request, user, path[1]);
+      return await saveIntegration(request, user, path[1]);
     }
-    if (route === "executions" && request.method === "GET") return executions(request, user);
-    if (path[0] === "executions" && path[1] && request.method === "GET") return executionDetail(request, user, path[1]);
+    if (route === "executions" && request.method === "GET") return await executions(request, user);
+    if (path[0] === "executions" && path[1] && request.method === "GET") return await executionDetail(request, user, path[1]);
     if (path[0] === "executions" && path[1] && path[2] === "approve" && request.method === "POST") {
-      return approveExecution(request, user, path[1]);
+      return await approveExecution(request, user, path[1]);
     }
-    if (route === "analytics") return analytics(request, user);
-    if (route === "team" && request.method === "GET") return team(request, user);
-    if (route === "team/invite" && request.method === "POST") return invite(request, user);
-    if (route === "team/accept" && request.method === "POST") return acceptInvite(request, user);
-    if (path[0] === "team" && path[1] && request.method === "PATCH") return updateMember(request, user, path[1]);
-    if (route === "activity") return activity(request, user);
-    if (route === "notifications") return notifications(request, user);
-    if (route === "settings" && request.method === "PATCH") return updateSettings(request, user);
-    if (route === "billing" && request.method === "GET") return billing(request, user);
-    if (route === "billing/checkout" && request.method === "POST") return checkout(request, user);
-    if (route === "sample-data" && request.method === "POST") return sampleData(request, user);
-    if (route === "admin" && request.method === "GET") return admin(user);
-    if (route === "admin/plans" && request.method === "PATCH") return adminPlans(request, user);
+    if (route === "analytics") return await analytics(request, user);
+    if (route === "team" && request.method === "GET") return await team(request, user);
+    if (route === "team/invite" && request.method === "POST") return await invite(request, user);
+    if (route === "team/accept" && request.method === "POST") return await acceptInvite(request, user);
+    if (path[0] === "team" && path[1] && request.method === "PATCH") return await updateMember(request, user, path[1]);
+    if (route === "activity") return await activity(request, user);
+    if (route === "notifications") return await notifications(request, user);
+    if (route === "settings" && request.method === "PATCH") return await updateSettings(request, user);
+    if (route === "billing" && request.method === "GET") return await billing(request, user);
+    if (route === "billing/checkout" && request.method === "POST") return await checkout(request, user);
+    if (route === "sample-data" && request.method === "POST") return await sampleData(request, user);
+    if (route === "upi/requests" && request.method === "GET") return json({ requests: await listUserPayments(user.id) });
+    if (route === "upi/requests" && request.method === "POST") return await submitUpi(request, user);
+    if (route === "admin/payments" && request.method === "GET") {
+      if (!user.is_platform_admin) return error("Admin only", 403);
+      return json({ requests: await listAllPayments() });
+    }
+    if (path[0] === "admin" && path[1] === "payments" && path[2] && path[3] && request.method === "POST") {
+      return await reviewUpi(request, user, path[2], path[3]);
+    }
+    if (route === "admin" && request.method === "GET") return await admin(user);
+    if (route === "admin/plans" && request.method === "PATCH") return await adminPlans(request, user);
     return error("Not found", 404);
   } catch (err) {
     return fail(err);
@@ -822,7 +839,12 @@ async function billing(request: Request, user: SessionUser) {
       executionsThisMonth: await usageCount(workspaceId, "execution", monthPeriod()),
       aiToday: await usageCount(workspaceId, "ai", dayPeriod()),
     },
-    pricesNote: "Prices are in USD. Payments are coming soon, so nothing is charged and every workspace stays on Free for now. See the Pricing page.",
+    pricesNote: "UPI payments for customers in India. Card payments for international customers coming soon.",
+    upiPayments: await listUserPayments(user.id),
+    subscription: await sqlOne(
+      "select provider, plan_id, status, current_period_end from workspace_subscriptions where workspace_id = $1",
+      [workspaceId],
+    ),
   });
 }
 
@@ -910,6 +932,35 @@ async function adminPlans(request: Request, user: SessionUser) {
     [body.id, body.max_workflows ?? null, body.max_executions_per_month ?? null],
   );
   return json({ ok: true });
+}
+
+async function submitUpi(request: Request, user: SessionUser) {
+  const body = await readJson<{ planId?: string; period?: string; utr?: string }>(request);
+  const saved = await submitPayment(user, body);
+  await audit({
+    workspaceId: saved.workspace_id,
+    actorUserId: user.id,
+    action: "upi.payment_submitted",
+    targetType: "payment_request",
+    targetId: saved.id,
+    metadata: { planId: saved.plan_id, period: saved.billing_period, amountInr: saved.amount_inr },
+  });
+  return json({ request: saved }, 201);
+}
+
+async function reviewUpi(request: Request, user: SessionUser, requestId: string, decision: string) {
+  if (!user.is_platform_admin) return error("Admin only", 403);
+  if (decision !== "approve" && decision !== "reject") return error("Unknown action", 404);
+  const body = await readJson<{ note?: string }>(request).catch(() => ({}) as { note?: string });
+  const updated = await reviewPayment(user, requestId, decision === "approve" ? "approved" : "rejected", body.note);
+  await audit({
+    workspaceId: updated.workspace_id,
+    actorUserId: user.id,
+    action: decision === "approve" ? "upi.payment_approved" : "upi.payment_rejected",
+    targetType: "payment_request",
+    targetId: updated.id,
+  });
+  return json({ request: updated });
 }
 
 async function healthCheck(): Promise<NextResponse> {

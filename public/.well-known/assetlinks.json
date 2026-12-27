@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.kushalpuri.flowpilot",
+      "sha256_cert_fingerprints": [
+        "5F:32:8C:02:C6:57:8B:A0:CB:C1:96:2F:AF:49:DC:EE:FB:B6:5C:04:B4:D0:69:4A:2F:31:40:70:16:24:87:67"
+      ]
+    }
+  }
+]

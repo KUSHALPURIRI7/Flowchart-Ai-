@@ -1,25 +1,74 @@
 # FlowPilot AI
 
-Describe your work. Build your workflow. Automate the repetitive.
+**Describe your work. Build your workflow. Automate the repetitive.**
 
-FlowPilot AI is a workflow automation app. You create an account, describe a task, review the generated workflow, test it, and activate it only after confirmation.
+FlowPilot AI turns a plain-English description of a task into a workflow you can edit in a visual node editor, test with sample data, and track in a run history. The AI behind the builder is Google Gemini.
 
-## What runs for real
+- **Live app:** https://flowpilot-ai-selb.onrender.com
+- **Android app (APK):** [Download FlowPilot AI v1.0.0 for Android](https://github.com/KUSHALPURIRI7/Flowchart-Ai-/releases/download/v1.0.0/FlowPilot-AI-v1.0.0.apk)
+- **Pricing:** https://flowpilot-ai-selb.onrender.com/pricing
 
-- Email and password accounts, sessions, and workspace roles
-- Workflow drafts, versions, visual editing, validation, tests, and activation
-- Manual, webhook, and schedule triggers
-- Save-record, in-app notification, email draft, delay, condition, and public HTTP actions
-- Execution history, analytics from stored runs, team invites, plan limits, and admin stats
-- Free-tier AI when a provider key is present: Gemini first, then Groq, then OpenRouter free models
+## Screenshots
 
-## What is labeled demo or not connected
+| Home | AI Builder |
+| --- | --- |
+| ![FlowPilot AI home page](docs/screenshots/01-landing-desktop.png) | ![AI Builder turning a prompt into a workflow](docs/screenshots/02-ai-prompt-to-workflow-desktop.png) |
 
-- If no AI key is set, the builder uses fixed rules and says it is demo mode
-- Gmail, Sheets, Drive, Slack, Outlook, Teams, HubSpot, Notion, Trello, and Discord are not live. Demo mode simulates those steps and says so
-- Email drafts are stored on the run. They are not sent
-- Payments stay off until Dodo Payments, Razorpay, or Polar keys, webhook secrets, and plan IDs are set
-- Proposed plan prices are not confirmed prices
+| Node editor | Execution history |
+| --- | --- |
+| ![Visual node editor](docs/screenshots/03-node-editor-desktop.png) | ![Execution history](docs/screenshots/04-run-history-desktop.png) |
+
+| Pricing | Mobile |
+| --- | --- |
+| ![Pricing page](docs/screenshots/05-pricing-desktop.png) | ![FlowPilot AI on a phone](docs/screenshots/06-landing-mobile.png) |
+
+## How it works
+
+1. Describe a repetitive task in plain English, for example: "When a webhook receives a new order, save it to the orders collection and notify me in the app."
+2. The AI Builder turns it into a workflow with a trigger and steps.
+3. Review and edit the steps in the visual node editor.
+4. Test it with sample data. Nothing is activated until you confirm.
+5. Every run and each step's result is recorded in Execution History.
+
+## What works today
+
+- Email and password accounts, sessions, and team workspaces with invites
+- AI Builder: a plain-English prompt becomes a workflow draft (Google Gemini)
+- Visual node editor: add, edit, duplicate, delete and connect steps
+- Test with sample data, then Activate (with confirmation) or Pause
+- Triggers: manual, webhook, form webhook and schedule
+- Steps that run: save record, HTTP request to public URLs, log, transform, condition/filter, delay, approval, in-app notification, AI step (Gemini) and email draft
+- Execution History with each run's status and step results
+- 10 templates, plan limits, and an admin view
+- Installable web app (PWA) for phones and desktops, plus an Android app (APK)
+
+## Coming soon or demo only
+
+- **Third-party connectors** such as Gmail, Google Sheets, Google Drive, Slack, Outlook, Microsoft Teams, HubSpot, Notion, Trello and Discord are **not live**. Their steps run only in labeled demo mode, which simulates the step and says so.
+- **Email steps create a draft** stored with the run. No email is sent.
+- **Payments are coming soon.** The Free plan is available now, and nothing is charged.
+
+## Android app
+
+The Android app is a Trusted Web Activity that opens the live FlowPilot AI app full-screen.
+
+1. Download [FlowPilot-AI-v1.0.0.apk](https://github.com/KUSHALPURIRI7/Flowchart-Ai-/releases/download/v1.0.0/FlowPilot-AI-v1.0.0.apk) on your Android phone.
+2. Open the downloaded file. If Android asks, allow installs from your browser or file manager.
+3. Tap **Install**, then open **FlowPilot AI**.
+
+Requires Android 7.0 or newer and an internet connection. It is not on Google Play yet. All releases: [GitHub Releases](https://github.com/KUSHALPURIRI7/Flowchart-Ai-/releases).
+
+The app is verified against this site through [`/.well-known/assetlinks.json`](https://flowpilot-ai-selb.onrender.com/.well-known/assetlinks.json).
+
+## Tech stack
+
+- Next.js 15, React 19, TypeScript, Tailwind CSS
+- React Flow (`@xyflow/react`) for the visual node editor
+- PostgreSQL (PGlite for local development)
+- Google Gemini API for the AI Builder and AI steps
+- Progressive Web App: manifest, icons, service worker and offline page
+- Android: Trusted Web Activity built with Bubblewrap
+- Hosted on Render
 
 ## Local setup
 
@@ -28,53 +77,24 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000.
+Open http://localhost:3000. Without `DATABASE_URL`, the app uses a local PGlite database in `.pglite/`.
 
-Without `DATABASE_URL`, the app uses a local PGlite database in `.pglite/`.
-
-## Environment variables
-
-Do not commit secrets.
+Environment variables (never commit secrets):
 
 | Name | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string in production |
-| `GEMINI_API_KEY` | Google Gemini free-tier key. Default model: `gemini-3.5-flash-lite` |
-| `GEMINI_MODEL` | Optional free-tier override: `gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.1-flash-lite` |
-| `GROQ_API_KEY` | Optional free-tier fallback |
-| `GROQ_MODEL` | Optional: `openai/gpt-oss-20b`, `openai/gpt-oss-120b`, `qwen/qwen3.8-27b` |
-| `OPENROUTER_API_KEY` | Optional fallback. Only `:free` models or `openrouter/free` are called |
-| `OPENROUTER_MODEL` | Optional free model id ending in `:free` |
-| `BILLING_PROVIDER` | `dodo`, `razorpay`, or `polar` |
-| `DODO_PAYMENTS_API_KEY` | Dodo Payments API key |
-| `DODO_PAYMENTS_WEBHOOK_KEY` | Dodo webhook secret |
-| `DODO_PRODUCT_STARTER` / `PRO` / `BUSINESS` | Dodo product IDs |
-| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET` | Razorpay credentials |
-| `RAZORPAY_PLAN_STARTER` / `PRO` / `BUSINESS` | Razorpay plan IDs |
-| `POLAR_ACCESS_TOKEN` / `POLAR_WEBHOOK_SECRET` | Polar credentials |
-| `POLAR_PRODUCT_STARTER` / `PRO` / `BUSINESS` | Polar product IDs |
-| `POLAR_SERVER` | Set to `sandbox` for Polar sandbox |
+| `GEMINI_API_KEY` | Google Gemini API key for the AI Builder |
+| `GEMINI_MODEL` | Optional Gemini model override |
+| `GROQ_API_KEY`, `OPENROUTER_API_KEY` | Optional free-tier fallbacks |
+| `BILLING_PROVIDER` and provider keys | Optional. Payments stay off until these are set |
 
-Paid models are never selected by default. A model id outside the free allowlist is ignored.
+Migrations live in `migrations/`. The first account created becomes the platform admin.
 
-## Database
+## Made by
 
-Migrations live in `migrations/`. Production builds run `node scripts/migrate.mjs` when `DATABASE_URL` is set.
+**Kushal Puri**, a 17-year-old Class 12 student from Meerut, Uttar Pradesh, India, who builds on one Android phone.
 
-The first account created becomes the platform admin.
-
-## Deploy
-
-The app expects a Postgres database and server-side environment variables. Bind HTTP to the host port. Do not put API keys in frontend code.
-
-Webhook URL for an active webhook workflow: `/api/hooks/<workflowId>` with header `x-flowpilot-secret`.
-
-Billing webhooks:
-
-- `/api/billing/webhook/dodo`
-- `/api/billing/webhook/razorpay`
-- `/api/billing/webhook/polar`
-
-## Background jobs
-
-Due delays and schedules are processed from the `jobs` table when the app handles requests. This is the background processor for hosts that do not keep a separate worker running.
+- GitHub: [KUSHALPURIRI7](https://github.com/KUSHALPURIRI7)
+- X: [@kushalpuriri7](https://x.com/kushalpuriri7)
+- Contact: kushalpuri120@gmail.com
